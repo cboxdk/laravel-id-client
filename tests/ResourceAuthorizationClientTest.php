@@ -181,3 +181,19 @@ it('passes the light and dark icon through, and refuses a dark icon from another
     expect($catalog->read($grant, 'user-a', 'org-a')['apps'][0]['icon_dark_url'])->toBeNull();
     expect(fn () => $catalog->read($grant, 'user-a', 'org-a'))->toThrow(RuntimeException::class);
 });
+
+it('authorizes without naming an organization and keeps whichever one Cbox ID bound, or none', function (?string $bound): void {
+    parse_str(parse_url($this->client->redirect('https://domains.example', null, 'user-a', 'https://sites.example/callback', ['dns:write'])->getTargetUrl(), PHP_URL_QUERY), $start);
+    expect($start)->not->toHaveKey('organization');
+    session()->put('cbox-resource', json_decode(json_encode(session()->get('cbox-resource'), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR));
+    $token = $bound === null ? $this->token->withoutOrganization() : $this->token->organization($bound);
+    Http::fake(['https://id.example/oauth/token' => Http::response(['access_token' => (string) $token, 'token_type' => 'Bearer'])]);
+    $result = $this->client->authenticate(Request::create('/', 'GET', ['code' => 'code', 'state' => $start['state']]));
+    expect($result->organizationId)->toBe($bound)->and(ResourceAuthorizationResult::open($result->seal())?->organizationId)->toBe($bound);
+})->with(['org-b', null]);
+
+it('still refuses a token bound to another organization than the one named', function (): void {
+    $start = resourceStart($this);
+    Http::fake(['*' => Http::response(['access_token' => (string) $this->token->withoutOrganization(), 'token_type' => 'Bearer'])]);
+    expect(fn () => $this->client->authenticate(Request::create('/', 'GET', ['code' => 'code', 'state' => $start['state']])))->toThrow(AuthenticationFailed::class);
+});

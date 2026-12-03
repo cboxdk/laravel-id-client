@@ -51,6 +51,10 @@ final readonly class AppCatalogStore
 
     public function rememberGrant(Session $session, ResourceAuthorizationResult $grant): void
     {
+        // The catalog always asks for one organization, so a grant bound to none is never its own.
+        if ($grant->organizationId === null) {
+            return;
+        }
         $context = new AppCatalogContext($grant->subject, $grant->organizationId);
         $bucket = $this->bucket($context);
         $sealed = $grant->seal();

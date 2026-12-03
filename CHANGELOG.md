@@ -5,6 +5,10 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+### Changed
+
+- `ResourceAuthorizationClient::redirect()` accepts `null` for `$organizationId`: no `organization` is sent, and the callback accepts the organization Cbox ID bound the grant to, or none. `ResourceAuthorizationResult::$organizationId` is now `?string` and carries the bound one. A named organization is still required to match exactly. For an app acting as a person who may not be in an organization yet (an unconfirmed sign-up sending its own confirmation email on the account plane). The app catalog ignores a grant bound to no organization.
+
 ## 0.19.12 — 2026-11-28
 
 ### Added
