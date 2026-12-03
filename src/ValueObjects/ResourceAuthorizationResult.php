@@ -16,7 +16,7 @@ final readonly class ResourceAuthorizationResult
     public function __construct(
         #[\SensitiveParameter] private string $bearer,
         public string $subject,
-        public string $organizationId,
+        public ?string $organizationId,
         public string $resource,
         public array $scopes,
         public int $expiresAt,
@@ -44,7 +44,7 @@ final readonly class ResourceAuthorizationResult
             return null;
         }
         if (! is_array($data) || ! is_string($data['token'] ?? null) || ! is_string($data['subject'] ?? null)
-            || ! is_string($data['organization'] ?? null) || ! is_string($data['resource'] ?? null)
+            || ! (array_key_exists('organization', $data) && ($data['organization'] === null || is_string($data['organization']))) || ! is_string($data['resource'] ?? null)
             || ! is_int($data['expires'] ?? null) || $data['expires'] <= time() || ! is_array($data['scopes'] ?? null) || ! array_is_list($data['scopes'])
             || ! is_array($data['context'] ?? null) || ! array_key_exists('holder', $data)) {
             return null;

@@ -13,7 +13,7 @@ final class PendingResourceAuthorization
      */
     public function __construct(
         public string $resource,
-        public string $organizationId,
+        public ?string $organizationId,
         public string $expectedSubject,
         public string $redirectUri,
         public array $scopes,
@@ -34,10 +34,14 @@ final class PendingResourceAuthorization
         if (! is_array($value)) {
             return null;
         }
-        foreach (['resource', 'organizationId', 'expectedSubject', 'redirectUri', 'verifier'] as $key) {
+        foreach (['resource', 'expectedSubject', 'redirectUri', 'verifier'] as $key) {
             if (! isset($value[$key]) || ! is_string($value[$key]) || $value[$key] === '') {
                 return null;
             }
+        }
+        $organization = $value['organizationId'] ?? null;
+        if ($organization !== null && (! is_string($organization) || $organization === '')) {
+            return null;
         }
         $scopes = $value['scopes'] ?? null;
         $context = $value['context'] ?? null;
@@ -66,7 +70,7 @@ final class PendingResourceAuthorization
             return null;
         }
 
-        return new self($value['resource'], $value['organizationId'], $value['expectedSubject'], $value['redirectUri'], $validScopes, $validContext, $value['verifier'], $expires, $holder);
+        return new self($value['resource'], $organization, $value['expectedSubject'], $value['redirectUri'], $validScopes, $validContext, $value['verifier'], $expires, $holder);
     }
 
     /** @return array<string,mixed> */

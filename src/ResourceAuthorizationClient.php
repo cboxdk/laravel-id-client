@@ -29,7 +29,7 @@ final readonly class ResourceAuthorizationClient
      * @param  list<string>  $scopes
      * @param  array<string,string>  $context
      */
-    public function redirect(string $resource, string $organizationId, string $expectedSubject, string $redirectUri, array $scopes, array $context = [], bool $dpop = false): RedirectResponse
+    public function redirect(string $resource, ?string $organizationId, string $expectedSubject, string $redirectUri, array $scopes, array $context = [], bool $dpop = false): RedirectResponse
     {
         if (! filter_var($resource, FILTER_VALIDATE_URL) || parse_url($resource, PHP_URL_SCHEME) !== 'https'
             || parse_url($resource, PHP_URL_FRAGMENT) !== null || rtrim($resource, '/') === rtrim($this->required('issuer'), '/')
@@ -72,7 +72,7 @@ final readonly class ResourceAuthorizationClient
 
         return new RedirectResponse($endpoint.(str_contains($endpoint, '?') ? '&' : '?').http_build_query([
             'response_type' => 'code', 'client_id' => $this->required('client_id'), 'redirect_uri' => $redirectUri,
-            'resource' => $resource, 'organization' => $organizationId, 'scope' => implode(' ', $scopes),
+            'resource' => $resource, ...($organizationId === null ? [] : ['organization' => $organizationId]), 'scope' => implode(' ', $scopes),
             ...($holder === null ? [] : ['dpop_jkt' => $holder->thumbprint()]),
             'state' => $state, 'code_challenge' => Pkce::challenge($verifier), 'code_challenge_method' => 'S256',
         ]));
@@ -115,13 +115,13 @@ final readonly class ResourceAuthorizationClient
             $this->endpoint('jwks_uri');
             $verifier = new AccessTokenVerifier($this->discovery, $this->required('issuer'), $pending->resource);
             $verified = $holder instanceof DpopKey ? $verifier->verifyForHolder($bearer, $holder, $pending->scopes) : $verifier->verify($bearer, $pending->scopes);
-            if ($verified->subject !== $pending->expectedSubject || $verified->organizationId !== $pending->organizationId
+            if ($verified->subject !== $pending->expectedSubject || ($pending->organizationId !== null && $verified->organizationId !== $pending->organizationId)
                 || $verified->clientId !== $this->required('client_id') || $verified->subject === $verified->clientId
                 || isset($verified->claims['act']) || $verified->claims['aud'] !== $pending->resource || $verified->expiresAt <= time()) {
                 throw AuthenticationFailed::because('Resource token binding did not match.');
             }
 
-            return new ResourceAuthorizationResult($bearer, $verified->subject, $pending->organizationId, $pending->resource, $verified->scopes, $verified->expiresAt, $pending->context, $holder);
+            return new ResourceAuthorizationResult($bearer, $verified->subject, $verified->organizationId, $pending->resource, $verified->scopes, $verified->expiresAt, $pending->context, $holder);
         } catch (\Throwable) {
             // Token responses and transport exceptions may contain credentials.
             throw AuthenticationFailed::because('Resource authorization could not be verified.');
