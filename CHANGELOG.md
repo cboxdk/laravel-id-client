@@ -5,6 +5,8 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+## 0.19.15 — 2026-12-04
+
 ### Fixed
 
 - `authenticate()` signs in a public client (PKCE, no secret): the code exchange sent `client_secret` from a required config value and threw `NotConfigured` before the request left. It now sends a secret only when one is configured, as `refresh()` and `revoke()` already did.
