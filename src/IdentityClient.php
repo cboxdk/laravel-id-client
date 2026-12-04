@@ -518,15 +518,34 @@ class IdentityClient
      * their organization tier, roles and permissions as they are NOW — by reading
      * UserInfo with the new access token. It refuses to overwrite a different subject.
      *
+     * `organization` moves the person to another of their organizations without a browser
+     * (a first-party app only; see {@see supportsOrganizationSwitch()}). The new tokens are
+     * bound to it, and so is the returned refresh token, so later refreshes need not repeat
+     * it. Refused BEFORE anything is sent when the server does not advertise switching, so
+     * an older server cannot quietly answer with tokens for the organization being left; a
+     * returned id_token naming another organization is refused too. A refusal by the server
+     * (`invalid_grant`: not a member, closed or unknown; `unauthorized_client`; `invalid_request`)
+     * leaves `$refreshToken` usable.
+     *
      * @throws AuthenticationFailed `isInvalidGrant()` when the person must sign in again
      */
-    public function refresh(string $refreshToken, bool $remember = false): RefreshedTokens
+    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null): RefreshedTokens
     {
+        if ($organization !== null && ($organization === '' || ! $this->supportsOrganizationSwitch())) {
+            throw AuthenticationFailed::because($organization === ''
+                ? 'The organization to switch to is empty.'
+                : 'This Cbox ID does not switch organizations on refresh (refresh_token_organization_switch_supported).');
+        }
+
         $params = [
             'grant_type' => 'refresh_token',
             'client_id' => $this->clientId(),
             'refresh_token' => $refreshToken,
         ];
+
+        if ($organization !== null) {
+            $params['organization'] = $organization;
+        }
 
         // Public clients too, like revocation: a first-party app with no secret still
         // holds refresh tokens, and the token endpoint accepts it without one.
@@ -554,6 +573,10 @@ class IdentityClient
         $idToken = is_string($tokens['id_token'] ?? null) && $tokens['id_token'] !== '' ? $tokens['id_token'] : null;
         $claims = $idToken !== null ? $this->verifyIdToken($idToken, null) : [];
 
+        if ($organization !== null && $idToken !== null && ($claims['org'] ?? null) !== $organization) {
+            throw AuthenticationFailed::because('The refreshed tokens are not for the requested organization.');
+        }
+
         $refreshed = new RefreshedTokens(
             accessToken: $accessToken,
             refreshToken: is_string($tokens['refresh_token'] ?? null) && $tokens['refresh_token'] !== '' ? $tokens['refresh_token'] : $refreshToken,
@@ -568,6 +591,16 @@ class IdentityClient
         }
 
         return $refreshed;
+    }
+
+    /**
+     * Whether this Cbox ID lets `refresh(organization: …)` switch organization, read from its
+     * discovery document (`refresh_token_organization_switch_supported`). The server still
+     * decides per client: only its first-party apps may switch.
+     */
+    public function supportsOrganizationSwitch(): bool
+    {
+        return ($this->discovery->document()['refresh_token_organization_switch_supported'] ?? false) === true;
     }
 
     /**

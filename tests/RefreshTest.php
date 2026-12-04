@@ -25,7 +25,7 @@ beforeEach(function (): void {
 });
 
 /** @param array<string, mixed> $tokenResponse */
-function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = ['sub' => 'user-1']): void
+function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = ['sub' => 'user-1'], bool $switching = false): void
 {
     Http::fake([
         '*/.well-known/openid-configuration' => Http::response([
@@ -33,6 +33,7 @@ function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = 
             'token_endpoint' => 'https://id.test/oauth/token',
             'userinfo_endpoint' => 'https://id.test/oauth/userinfo',
             'jwks_uri' => 'https://id.test/.well-known/jwks.json',
+            'refresh_token_organization_switch_supported' => $switching,
         ]),
         '*/.well-known/jwks.json' => Http::response(rsaKeypair()['jwks']),
         '*/oauth/token' => Http::response($tokenResponse, $status),
@@ -129,4 +130,64 @@ it('will not let a refresh swap the remembered person for somebody else', functi
         ->toThrow(AuthenticationFailed::class, 'different subject than this session');
 
     expect(app(SessionIdentityStore::class)->identity()?->subject)->toBe('user-1');
+});
+
+/*
+ * SWITCHING ORGANIZATION ON REFRESH: a first-party app moves the person without a browser.
+ */
+it('sends the organization to switch to and hands back tokens for it', function (): void {
+    fakeRefresh(['access_token' => 'at_2', 'refresh_token' => 'rt_2', 'id_token' => idToken([
+        'iss' => 'https://id.test', 'aud' => 'client_1', 'sub' => 'user-1', 'org' => 'org_away', 'iat' => time(), 'exp' => time() + 900,
+    ])], switching: true);
+
+    $tokens = app(IdentityClient::class)->refresh('rt_1', organization: 'org_away');
+
+    expect($tokens->refreshToken)->toBe('rt_2')->and($tokens->claims['org'])->toBe('org_away');
+    Http::assertSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token')
+        && $r['grant_type'] === 'refresh_token' && $r['organization'] === 'org_away');
+});
+
+it('sends no organization on an ordinary refresh', function (): void {
+    fakeRefresh(['access_token' => 'at_2'], switching: true);
+
+    app(IdentityClient::class)->refresh('rt_1');
+
+    Http::assertSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token') && ! isset($r['organization']));
+});
+
+it('refuses to switch, without spending the token, when the server does not advertise it', function (): void {
+    fakeRefresh(['access_token' => 'at_2', 'refresh_token' => 'rt_2']);
+
+    expect(app(IdentityClient::class)->supportsOrganizationSwitch())->toBeFalse()
+        ->and(fn () => app(IdentityClient::class)->refresh('rt_1', organization: 'org_away'))
+        ->toThrow(AuthenticationFailed::class, 'does not switch organizations');
+
+    Http::assertNotSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token'));
+});
+
+it('refuses an empty organization without sending anything', function (): void {
+    fakeRefresh(['access_token' => 'at_2'], switching: true);
+
+    expect(fn () => app(IdentityClient::class)->refresh('rt_1', organization: ''))->toThrow(AuthenticationFailed::class);
+    Http::assertNotSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token'));
+});
+
+it('refuses tokens for an organization other than the one asked for', function (): void {
+    fakeRefresh(['access_token' => 'at_2', 'refresh_token' => 'rt_2', 'id_token' => idToken([
+        'iss' => 'https://id.test', 'aud' => 'client_1', 'sub' => 'user-1', 'org' => 'org_home', 'iat' => time(), 'exp' => time() + 900,
+    ])], switching: true);
+
+    expect(fn () => app(IdentityClient::class)->refresh('rt_1', organization: 'org_away'))
+        ->toThrow(AuthenticationFailed::class, 'not for the requested organization');
+});
+
+it('passes on the server refusing the switch as invalid_grant', function (): void {
+    fakeRefresh(['error' => 'invalid_grant', 'error_description' => 'the refresh token cannot be switched to the requested organization'], 400, switching: true);
+
+    try {
+        app(IdentityClient::class)->refresh('rt_1', organization: 'org_stranger');
+        $this->fail('Expected a refusal.');
+    } catch (AuthenticationFailed $e) {
+        expect($e->isInvalidGrant())->toBeTrue()->and($e->error)->toBe('invalid_grant');
+    }
 });

@@ -5,6 +5,10 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+### Added
+
+- `IdentityClient::refresh(..., organization: '<org id>')` switches a first-party app's tokens to another of the person's organizations without a browser, and `supportsOrganizationSwitch()` reads the server's `refresh_token_organization_switch_supported`. The client refuses before sending anything when the server does not advertise switching, so an older server cannot answer with tokens for the organization being left. It also refuses a returned id_token that names another organization. Server refusals (`invalid_grant`, `unauthorized_client`, `invalid_request`) leave the presented refresh token usable. The fake mints a token for the requested organization and adds `assertSwitchedTo()`. Requires an ID server with laravel-id's organization switch enabled.
+
 ## 0.19.13 — 2026-12-03
 
 ### Changed
