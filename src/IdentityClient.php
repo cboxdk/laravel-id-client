@@ -1196,14 +1196,23 @@ class IdentityClient
      */
     private function exchange(string $code, string $verifier): array
     {
-        $response = Http::asForm()->timeout($this->timeout())->connectTimeout(HttpTimeouts::connect())->post($this->discovery->endpoint('token_endpoint'), [
+        $params = [
             'grant_type' => 'authorization_code',
             'code' => $code,
             'redirect_uri' => $this->redirectUri(),
             'client_id' => $this->clientId(),
-            'client_secret' => $this->clientSecret(),
             'code_verifier' => $verifier,
-        ]);
+        ];
+
+        // Public clients too, like refresh and revocation: a first-party app with no secret
+        // signs in with PKCE alone, and requiring one threw before the request was sent.
+        $secret = $this->config['client_secret'] ?? null;
+
+        if (is_string($secret) && $secret !== '') {
+            $params['client_secret'] = $secret;
+        }
+
+        $response = Http::asForm()->timeout($this->timeout())->connectTimeout(HttpTimeouts::connect())->post($this->discovery->endpoint('token_endpoint'), $params);
 
         if (! $response->successful()) {
             throw AuthenticationFailed::fromResponse('Token exchange failed', $response);

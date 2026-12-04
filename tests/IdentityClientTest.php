@@ -562,6 +562,27 @@ it('revokes for a public client, naming itself in the body instead of a Basic he
     });
 });
 
+it('signs in a public client with PKCE alone, sending no client_secret', function (): void {
+    config()->set('cbox-id-client.client_secret', null);
+    session([
+        'cbox-id-client.state' => 'st_1',
+        'cbox-id-client.verifier' => 'ver_1',
+        'cbox-id-client.nonce' => 'nonce_1',
+    ]);
+    fakeCbox(idToken([
+        'iss' => 'https://id.test', 'aud' => 'client_1', 'sub' => 'user-1',
+        'nonce' => 'nonce_1', 'iat' => time(), 'exp' => time() + 900,
+    ]));
+
+    $user = app(IdentityClient::class)->authenticate(Request::create('https://app.test/callback', 'GET', ['state' => 'st_1', 'code' => 'code_1']));
+
+    expect($user->id)->toBe('user-1');
+    Http::assertSent(fn ($request): bool => $request->url() === 'https://id.test/oauth/token'
+        && $request['grant_type'] === 'authorization_code'
+        && $request['code_verifier'] === 'ver_1'
+        && ! array_key_exists('client_secret', $request->data()));
+});
+
 /**
  * The RFC 6749 §5.2 code survives the boundary.
  *
