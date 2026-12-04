@@ -37,6 +37,9 @@ class FakeIdentityClient extends IdentityClient
     /** @var list<string> */
     private array $refreshed = [];
 
+    /** @var list<string> */
+    private array $switchedTo = [];
+
     /**
      * @param  array<string, mixed>  $config
      */
@@ -72,11 +75,27 @@ class FakeIdentityClient extends IdentityClient
         return $outcome;
     }
 
-    public function refresh(string $refreshToken, bool $remember = false): RefreshedTokens
+    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null): RefreshedTokens
     {
         $this->refreshed[] = $refreshToken;
 
-        return new RefreshedTokens($this->tokens->mint(), 'rt_fake_'.bin2hex(random_bytes(6)), null, 300);
+        if ($organization !== null) {
+            $this->switchedTo[] = $organization;
+        }
+
+        $tokens = $organization !== null ? $this->tokens->organization($organization) : $this->tokens;
+
+        return new RefreshedTokens($tokens->mint(), 'rt_fake_'.bin2hex(random_bytes(6)), null, 300);
+    }
+
+    public function supportsOrganizationSwitch(): bool
+    {
+        return true;
+    }
+
+    public function assertSwitchedTo(string $organization): void
+    {
+        Assert::assertContains($organization, $this->switchedTo, 'No refresh switched to that organization.');
     }
 
     public function machineToken(array $scopes = [], ?string $resource = null): string

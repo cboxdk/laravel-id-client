@@ -162,3 +162,14 @@ it('mints machine tokens and records revocations', function (): void {
     expect(explode('.', $token))->toHaveCount(3);
     $cbox->client()->assertRevoked('rt_1');
 });
+
+it('fakes an organization switch on refresh with a token for that organization', function (): void {
+    $cbox = CboxId::fake();
+
+    $tokens = app(IdentityClient::class)->refresh('rt_1', organization: 'org_away');
+    $claims = json_decode(base64_decode(strtr(explode('.', $tokens->accessToken)[1], '-_', '+/')), true);
+
+    expect($claims['org'])->toBe('org_away');
+    $cbox->client()->assertRefreshed('rt_1');
+    $cbox->client()->assertSwitchedTo('org_away');
+});
