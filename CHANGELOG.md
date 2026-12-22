@@ -5,6 +5,10 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+### Fixed
+
+- Back-channel logout now signs a session out before `auth` runs. Laravel's middleware priority ran `auth` ahead of `EnforceBackchannelLogout` in the `web` group, so a session Cbox ID had ended still passed `auth` and reached the route with no user. The provider now adds the middleware to the priority list before `AuthenticatesRequests`.
+
 ## 0.19.15 — 2026-12-04
 
 ### Fixed

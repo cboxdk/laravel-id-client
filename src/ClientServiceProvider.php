@@ -75,6 +75,7 @@ use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Container\Container;
@@ -641,6 +642,9 @@ class ClientServiceProvider extends ServiceProvider
 
         if ($kernel instanceof FoundationHttpKernel && array_key_exists('web', $kernel->getMiddlewareGroups())) {
             $kernel->appendMiddlewareToGroup('web', EnforceBackchannelLogout::class);
+            // Laravel sorts `auth` ahead of anything appended to the group: without this, a
+            // signed-out session still passes `auth` and reaches the route with no user.
+            $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnforceBackchannelLogout::class);
 
             return;
         }
