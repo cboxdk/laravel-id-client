@@ -203,6 +203,7 @@ describe('ending local sessions', function (): void {
             return 'ok';
         });
         Route::middleware('web')->get('/me', fn () => ['user' => Auth::id(), 'principal' => CboxId::principal()?->subjectId()]);
+        Route::middleware(['web', 'auth'])->get('/private', fn () => ['user' => Auth::id()]);
     });
 
     /**
@@ -285,6 +286,19 @@ describe('ending local sessions', function (): void {
 
         expect(DB::table('sessions')->where('id', $a)->exists())->toBeTrue();
         asBrowser($a)->assertJson(['user' => null, 'principal' => null]);
+    });
+
+    it('signs a session out before `auth` runs, so a protected route sees a guest', function (): void {
+        config(['cbox-id-client.backchannel_logout.destroy_sessions' => false]);
+        $this->app->forgetInstance(SessionRegistry::class);
+        $a = browserSignsIn(1, 'sid-A');
+        freshProcess();
+        test()->withCookie(config('session.cookie'), $a)->withCredentials()->getJson('/private')->assertOk()->assertJson(['user' => 1]);
+
+        postLogout(logoutToken(['sid' => 'sid-A']))->assertOk();
+
+        freshProcess();
+        test()->withCookie(config('session.cookie'), $a)->withCredentials()->getJson('/private')->assertUnauthorized();
     });
 
     it('cycles remember-me tokens when a person is signed out everywhere, not for one session', function (): void {
