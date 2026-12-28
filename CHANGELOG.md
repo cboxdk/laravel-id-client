@@ -5,6 +5,10 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+### Added
+
+- `refresh(scopes: […])` names the scopes the app wants now. A first-party app gains a scope it was registered for after the person signed in, with no new login, when Cbox ID advertises `refresh_token_scope_upgrade_supported` (laravel-id 2.12); `supportsScopeUpgrade()` reads it. Against a server that does not, `scope` is not sent and `RefreshedTokens::$scope` says what the tokens hold. An omitted `scope` in the answer is read as the scopes asked for (RFC 6749 §5.1).
+
 ## 0.19.16 — 2026-12-22
 
 ### Fixed

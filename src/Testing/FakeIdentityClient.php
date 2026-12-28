@@ -75,7 +75,7 @@ class FakeIdentityClient extends IdentityClient
         return $outcome;
     }
 
-    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null): RefreshedTokens
+    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null, ?array $scopes = null): RefreshedTokens
     {
         $this->refreshed[] = $refreshToken;
 
@@ -89,6 +89,11 @@ class FakeIdentityClient extends IdentityClient
     }
 
     public function supportsOrganizationSwitch(): bool
+    {
+        return true;
+    }
+
+    public function supportsScopeUpgrade(): bool
     {
         return true;
     }

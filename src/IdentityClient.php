@@ -527,9 +527,17 @@ class IdentityClient
      * (`invalid_grant`: not a member, closed or unknown; `unauthorized_client`; `invalid_request`)
      * leaves `$refreshToken` usable.
      *
+     * `scopes` names the scopes the app wants now, such as its configured `scopes`. A first-party
+     * app is given one it was registered for after the person signed in, with no new login,
+     * when the server advertises it ({@see supportsScopeUpgrade()}). Against a server that does
+     * not, `scope` is not sent and the tokens keep the scopes of the sign-in: compare
+     * `RefreshedTokens::$scope` to decide whether to sign the person in again.
+     *
+     * @param  list<string>|null  $scopes
+     *
      * @throws AuthenticationFailed `isInvalidGrant()` when the person must sign in again
      */
-    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null): RefreshedTokens
+    public function refresh(string $refreshToken, bool $remember = false, ?string $organization = null, ?array $scopes = null): RefreshedTokens
     {
         if ($organization !== null && ($organization === '' || ! $this->supportsOrganizationSwitch())) {
             throw AuthenticationFailed::because($organization === ''
@@ -545,6 +553,12 @@ class IdentityClient
 
         if ($organization !== null) {
             $params['organization'] = $organization;
+        }
+
+        $scopes = $scopes !== null && $scopes !== [] && $this->supportsScopeUpgrade() ? array_values(array_unique($scopes)) : null;
+
+        if ($scopes !== null) {
+            $params['scope'] = implode(' ', $scopes);
         }
 
         // Public clients too, like revocation: a first-party app with no secret still
@@ -582,7 +596,8 @@ class IdentityClient
             refreshToken: is_string($tokens['refresh_token'] ?? null) && $tokens['refresh_token'] !== '' ? $tokens['refresh_token'] : $refreshToken,
             idToken: $idToken,
             expiresIn: is_numeric($tokens['expires_in'] ?? null) ? (int) $tokens['expires_in'] : 0,
-            scope: is_string($tokens['scope'] ?? null) ? $tokens['scope'] : null,
+            // RFC 6749 §5.1: an omitted `scope` is the one asked for.
+            scope: is_string($tokens['scope'] ?? null) ? $tokens['scope'] : ($scopes !== null ? implode(' ', $scopes) : null),
             claims: $claims,
         );
 
@@ -601,6 +616,16 @@ class IdentityClient
     public function supportsOrganizationSwitch(): bool
     {
         return ($this->discovery->document()['refresh_token_organization_switch_supported'] ?? false) === true;
+    }
+
+    /**
+     * Whether this Cbox ID gives `refresh(scopes: …)` the scopes a first-party app was
+     * registered for after the person signed in, read from its discovery document
+     * (`refresh_token_scope_upgrade_supported`).
+     */
+    public function supportsScopeUpgrade(): bool
+    {
+        return ($this->discovery->document()['refresh_token_scope_upgrade_supported'] ?? false) === true;
     }
 
     /**
