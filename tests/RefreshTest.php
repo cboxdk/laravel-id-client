@@ -25,7 +25,7 @@ beforeEach(function (): void {
 });
 
 /** @param array<string, mixed> $tokenResponse */
-function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = ['sub' => 'user-1'], bool $switching = false): void
+function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = ['sub' => 'user-1'], bool $switching = false, bool $upgrading = false): void
 {
     Http::fake([
         '*/.well-known/openid-configuration' => Http::response([
@@ -34,6 +34,7 @@ function fakeRefresh(array $tokenResponse, int $status = 200, array $userinfo = 
             'userinfo_endpoint' => 'https://id.test/oauth/userinfo',
             'jwks_uri' => 'https://id.test/.well-known/jwks.json',
             'refresh_token_organization_switch_supported' => $switching,
+            'refresh_token_scope_upgrade_supported' => $upgrading,
         ]),
         '*/.well-known/jwks.json' => Http::response(rsaKeypair()['jwks']),
         '*/oauth/token' => Http::response($tokenResponse, $status),
@@ -190,4 +191,23 @@ it('passes on the server refusing the switch as invalid_grant', function (): voi
     } catch (AuthenticationFailed $e) {
         expect($e->isInvalidGrant())->toBeTrue()->and($e->error)->toBe('invalid_grant');
     }
+});
+
+it('names the scopes it wants on a refresh when the server gives new ones, and reads an omitted scope as granted', function (): void {
+    fakeRefresh(['access_token' => 'at_2', 'refresh_token' => 'rt_2'], upgrading: true);
+
+    $tokens = app(IdentityClient::class)->refresh('rt_1', scopes: ['openid', 'offline_access', 'plates:read', 'openid']);
+
+    expect($tokens->scope)->toBe('openid offline_access plates:read');
+    Http::assertSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token')
+        && $r['scope'] === 'openid offline_access plates:read');
+});
+
+it('sends no scope to a server that does not give new ones, and keeps what it answers', function (): void {
+    fakeRefresh(['access_token' => 'at_2', 'scope' => 'openid offline_access']);
+
+    $tokens = app(IdentityClient::class)->refresh('rt_1', scopes: ['openid', 'offline_access', 'plates:read']);
+
+    expect($tokens->scope)->toBe('openid offline_access');
+    Http::assertSent(fn (HttpRequest $r): bool => str_ends_with($r->url(), '/oauth/token') && ! isset($r['scope']));
 });
