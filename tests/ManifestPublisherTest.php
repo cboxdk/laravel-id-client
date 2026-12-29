@@ -186,3 +186,61 @@ it('does not print response bodies that could echo credentials', function (): vo
         expect($error->getMessage())->toContain('HTTP 500')->not->toContain('private-upstream-diagnostic');
     }
 });
+
+/**
+ * @param  array<string, mixed>  $extra
+ */
+function mpFake(array $extra = []): void
+{
+    Http::fake([
+        '*/.well-known/openid-configuration' => Http::response(['issuer' => 'https://id.test', 'token_endpoint' => 'https://id.test/oauth/token']),
+        '*/oauth/token' => Http::response(['access_token' => 'mtoken', 'expires_in' => 900]),
+        '*/api/v1/apps/manifest' => Http::response(['client_id' => 'client_1', 'version' => app(ManifestPublisher::class)->manifest()['version'], 'checksum' => app(ManifestPublisher::class)->checksum(), 'unchanged' => false, 'roles_declared' => 1, 'permissions_declared' => 1, ...$extra]),
+    ]);
+}
+
+function mpScopesFile(string $json): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'scopes').'.json';
+    file_put_contents($path, $json);
+    config(['cbox-id-client.authz.scopes_file' => $path]);
+    app()->forgetInstance(ManifestPublisher::class);
+
+    return $path;
+}
+
+it("sends the app's API from cbox-id-scopes.json and needs Cbox ID to acknowledge it", function (): void {
+    mpScopesFile('{"resource": "https://api.app.test", "scopes": ["app:orders:read", "app:orders:write"]}');
+    mpFake(['resource' => 'https://api.app.test']);
+
+    app(ManifestPublisher::class)->publish();
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/apps/manifest')
+        && $request['resource'] === ['identifier' => 'https://api.app.test', 'scopes' => ['app:orders:read', 'app:orders:write']]);
+});
+
+it('fails when Cbox ID answers without taking the API, as one older than laravel-id 2.14 does', function (): void {
+    mpScopesFile('{"resource": "https://api.app.test", "scopes": ["app:orders:read"]}');
+    mpFake();
+
+    expect(fn () => app(ManifestPublisher::class)->publish())
+        ->toThrow(ClientConfigurationException::class, 'did not acknowledge the API');
+});
+
+it('refuses a scopes file it cannot read as a declaration', function (string $json): void {
+    mpScopesFile($json);
+
+    expect(fn () => app(ManifestPublisher::class)->manifest())->toThrow(ClientConfigurationException::class);
+})->with([
+    'not json' => ['{'],
+    'http' => ['{"resource": "http://api.app.test", "scopes": ["a"]}'],
+    'no scopes' => ['{"resource": "https://api.app.test", "scopes": []}'],
+    'a non-string scope' => ['{"resource": "https://api.app.test", "scopes": ["a", 1]}'],
+]);
+
+it('sends no resource when the app keeps no scopes file', function (): void {
+    config(['cbox-id-client.authz.scopes_file' => sys_get_temp_dir().'/does-not-exist.json']);
+    app()->forgetInstance(ManifestPublisher::class);
+
+    expect(app(ManifestPublisher::class)->manifest())->not->toHaveKey('resource');
+});

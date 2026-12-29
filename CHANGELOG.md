@@ -5,6 +5,12 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+## 0.20.1 — 2026-12-29
+
+### Added
+
+- `cbox-id:publish-manifest` sends the app's API from `cbox-id-scopes.json` (cbox-id ADR 0004) as the manifest's `resource`: its identifier and every scope a token for it may carry. Cbox ID (laravel-id 2.14) then serves those scopes for the API, so a new scope ships with the app's release. The publish fails when the file is malformed or when Cbox ID does not acknowledge the API. Config: `authz.scopes_file` (`CBOX_ID_SCOPES_FILE`), default `cbox-id-scopes.json` in the app's root; without the file nothing changes.
+
 ## 0.20.0 — 2026-12-29
 
 ### Added

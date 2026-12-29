@@ -33,6 +33,12 @@ class ManifestPublisher
         private readonly array $permissions,
         private readonly array $roles,
         private readonly int $timeout = 10,
+        /**
+         * The app's `cbox-id-scopes.json` (cbox-id ADR 0004): its API and every scope a token
+         * for it may carry. Sent as the manifest's `resource` when the file exists, so Cbox ID
+         * serves the API's scopes from the app's release. Null or a missing file: not sent.
+         */
+        private readonly ?string $scopesFile = null,
     ) {}
 
     /**
@@ -43,11 +49,59 @@ class ManifestPublisher
      */
     public function manifest(): array
     {
-        return [
+        $manifest = [
             'permissions' => $this->permissions,
             'roles' => $this->roles,
             'version' => substr($this->checksum(), 0, 16),
         ];
+
+        $resource = $this->resource();
+        if ($resource !== null) {
+            $manifest['resource'] = $resource;
+        }
+
+        return $manifest;
+    }
+
+    /**
+     * The API this app declares, read from {@see $scopesFile}: `{identifier, scopes, name?}`,
+     * or null when the app keeps no such file.
+     *
+     * @return array{identifier: string, scopes: list<string>, name?: string}|null
+     *
+     * @throws ClientConfigurationException when the file exists but is not a valid declaration:
+     *                                      a deploy must fail rather than publish without it
+     */
+    public function resource(): ?array
+    {
+        if ($this->scopesFile === null || $this->scopesFile === '' || ! is_file($this->scopesFile)) {
+            return null;
+        }
+
+        $invalid = fn (string $reason): ClientConfigurationException => ClientConfigurationException::because(basename($this->scopesFile).": {$reason}");
+        $data = json_decode((string) file_get_contents($this->scopesFile), true);
+
+        if (! is_array($data)) {
+            throw $invalid('not a JSON object.');
+        }
+
+        $identifier = $data['resource'] ?? null;
+        if (! is_string($identifier) || ! str_starts_with($identifier, 'https://')) {
+            throw $invalid('"resource" must be the API\'s https URL.');
+        }
+
+        $scopes = $data['scopes'] ?? null;
+        if (! is_array($scopes) || $scopes === [] || ! array_is_list($scopes) || array_filter($scopes, 'is_string') !== $scopes) {
+            throw $invalid('"scopes" must be a non-empty list of strings.');
+        }
+        /** @var list<string> $scopes */
+        $resource = ['identifier' => $identifier, 'scopes' => $scopes];
+
+        if (is_string($data['name'] ?? null) && $data['name'] !== '') {
+            $resource['name'] = $data['name'];
+        }
+
+        return $resource;
     }
 
     /**
@@ -168,6 +222,13 @@ class ManifestPublisher
             || (! $json['unchanged'] && ($json['roles_declared'] !== count($this->roles)
                 || $json['permissions_declared'] !== count($this->permissions)))) {
             throw ClientConfigurationException::because('Cbox ID did not acknowledge this app and its complete authorization manifest.');
+        }
+
+        // A Cbox ID older than laravel-id 2.14 ignores `resource` and answers 200; the app
+        // would then believe its scopes are served when they are not.
+        $resource = $manifest['resource'] ?? null;
+        if (is_array($resource) && ($json['resource'] ?? null) !== $resource['identifier']) {
+            throw ClientConfigurationException::because('Cbox ID did not acknowledge the API declared in '.basename((string) $this->scopesFile).'.');
         }
 
         $summary = [];
