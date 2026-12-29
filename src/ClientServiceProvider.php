@@ -379,6 +379,8 @@ class ClientServiceProvider extends ServiceProvider
 
         // The failed sign-in and signed-out pages of redirect mode (SignIn\SignInRoutes).
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'cbox-id-client');
+        // NativeLogin's messages (cbox-id-client::native.*); an app overrides them under lang/vendor.
+        $this->loadTranslationsFrom(__DIR__.'/../lang', 'cbox-id-client');
 
         if ($this->app->runningInConsole()) {
             $this->commands([PublishManifestCommand::class, RefreshCommand::class]);

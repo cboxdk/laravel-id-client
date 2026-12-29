@@ -21,7 +21,8 @@
         "illuminate/support": "^12.0 || ^13.0"
     },
     "suggest": {
-        "cboxdk/laravel-console-kit": "The shared Cbox shell: Shell\\OrganizationLevel plugs the person's organizations into its context selectors."
+        "cboxdk/laravel-console-kit": "The shared Cbox shell: Shell\\OrganizationLevel plugs the person's organizations into its context selectors.",
+        "nativephp/mobile": "NativePHP Mobile: Native\\NativePhpSecureStore keeps Native\\NativeLogin's sign-ins in the phone's Keychain or Keystore."
     },
     "require-dev": {
         "cboxdk/laravel-console-kit": "^0.2.2",

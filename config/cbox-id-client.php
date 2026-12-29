@@ -595,6 +595,22 @@ return [
         'secret' => env('CBOX_ID_LEGACY_SECRET'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Native apps (NativePHP Mobile)
+    |--------------------------------------------------------------------------
+    |
+    | Native\NativeLogin keeps a phone's sign-ins in its secure store. `vault`
+    | names the store item (`<vault>.accounts.v1.<hash>`): keep the name the app
+    | used before, or everyone signs in again. `resource` is the app's API
+    | (RFC 8707); tokens are bound to it.
+    |
+    */
+    'native' => [
+        'vault' => env('CBOX_ID_NATIVE_VAULT', 'cbox-id'),
+        'resource' => env('CBOX_ID_NATIVE_RESOURCE'),
+    ],
+
     'webhooks' => [
         'secret' => env('CBOX_ID_WEBHOOK_SECRET'),
 
