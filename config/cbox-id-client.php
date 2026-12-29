@@ -555,6 +555,12 @@ return [
             // ['key' => 'support', 'name' => 'Support', 'tenant_assignable' => false,
             //     'permissions' => ['invoices:read', 'support:impersonate']],
         ],
+
+        // The app's API and every scope a token for it may carry (cbox-id ADR 0004):
+        // `{"resource": "https://api.example.com", "scopes": [...]}`. Published with the
+        // manifest when the file exists; Cbox ID then serves those scopes for the API.
+        // Null: `cbox-id-scopes.json` in the app's root.
+        'scopes_file' => env('CBOX_ID_SCOPES_FILE'),
     ],
 
     /*

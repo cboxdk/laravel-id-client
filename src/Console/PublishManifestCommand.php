@@ -51,6 +51,10 @@ class PublishManifestCommand extends Command
         $permissions = is_int($result['permissions_declared'] ?? null) ? $result['permissions_declared'] : 0;
         $this->info(sprintf('Manifest published — %d role(s), %d permission(s).', $roles, $permissions));
 
+        if (($resource = $publisher->resource()) !== null) {
+            $this->info(sprintf('API %s — %d scope(s).', $resource['identifier'], count($resource['scopes'])));
+        }
+
         return self::SUCCESS;
     }
 }

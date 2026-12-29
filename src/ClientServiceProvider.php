@@ -150,6 +150,7 @@ class ClientServiceProvider extends ServiceProvider
                 self::configListOfArrays('cbox-id-client.authz.permissions'),
                 self::configListOfArrays('cbox-id-client.authz.roles'),
                 $timeout,
+                self::configString('cbox-id-client.authz.scopes_file') ?: base_path('cbox-id-scopes.json'),
             );
         });
 
