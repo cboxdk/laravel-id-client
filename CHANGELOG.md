@@ -5,6 +5,18 @@ their GitHub release pages.
 
 ## [Unreleased]
 
+## 0.20.0 — 2026-12-29
+
+### Added
+
+- `Native\NativeLogin`: sign-in for NativePHP Mobile apps, moved here from Minder med liv, Foderplan and Hverdag, which each had a copy. Several people, each in several organizations, kept in one secure-store item (`Native\NativeAccountVault`, with `Native\NativePhpSecureStore` for NativePHP's Keychain and Keystore). A switch to another organization refreshes the person's token into it without the browser, and `overview()` lists per person the organizations they own that the app is not shown (Cbox ID's `addable_organizations`, laravel-id 2.13), for "use an organization you already have". Config: `native.vault` (keep the app's old name, `minder`, `foderplan` or `hverdag`, and nobody signs in again) and `native.resource`. Messages are `cbox-id-client::native.*` (da, en), overridable under `lang/vendor`. `Events\NativeAccountRemoved` tells the app to delete what it kept for a removed person.
+
+### Changed (against the apps' copies)
+
+- A scope the app asks for after the person signed in is added on the next refresh when Cbox ID supports it (`supportsScopeUpgrade()`). The copies sent everyone to a new login instead. Only against a Cbox ID without the upgrade does the person sign in again.
+- A renewal Cbox ID fails with a 5xx, and a switch it fails unexpectedly, is reported (`report()`); a refusal is logged.
+- The stored state is read defensively: a grant missing its subject or access token is left out (signed out), never half-used.
+
 ## 0.19.17 — 2026-12-28
 
 ### Added
