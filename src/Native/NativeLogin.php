@@ -15,7 +15,6 @@ use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
 use Illuminate\Support\Facades\Log;
-use Native\Mobile\Facades\Browser;
 use RuntimeException;
 use Throwable;
 
@@ -28,9 +27,20 @@ use Throwable;
  * Bind {@see SecureStore} to {@see NativePhpSecureStore} in the app. Set `cbox-id-client.native.resource` to the
  * app's API (RFC 8707) and `native.vault` to the app's name. {@see NativeAccountRemoved} tells the app to delete
  * the files it made for a removed person.
+ *
+ * @phpstan-import-type Grant from NativeAccountVault
+ * @phpstan-import-type State from NativeAccountVault
+ * @phpstan-import-type ListedOrganization from NativeAccountVault
+ * @phpstan-import-type AddableOrganization from NativeAccountVault
+ *
+ * @phpstan-type Context array{key: string, organization: ?string, name: string, role: string, active: bool, needs_login: bool}
+ * @phpstan-type Account array{subject: string, name: ?string, email: ?string, organizations: list<ListedOrganization>, addable: list<AddableOrganization>, contexts: list<Context>}
  */
 class NativeLogin
 {
+    /** NativePHP Mobile's in-app auth browser, when the app runs on a phone. */
+    private const string BROWSER = 'Native\\Mobile\\Facades\\Browser';
+
     /** OIDC errors a silent request answers with when only the person can go on. */
     private const array NEEDS_PERSON = ['login_required', 'interaction_required', 'consent_required', 'account_selection_required'];
 
@@ -39,7 +49,7 @@ class NativeLogin
     /**
      * Only presentation data may cross the native component bridge.
      *
-     * @return array{accounts: list<array<string, mixed>>, active: ?string}
+     * @return array{accounts: list<Account>, active: ?string}
      */
     public function overview(): array
     {
@@ -50,7 +60,7 @@ class NativeLogin
                 $subject = $grant['subject'];
                 $accounts[$subject] ??= [
                     'subject' => $subject, 'name' => $grant['name'], 'email' => $grant['email'],
-                    'organizations' => $grant['organizations'], 'addable' => $grant['addable'] ?? [], 'contexts' => [],
+                    'organizations' => $grant['organizations'], 'addable' => $grant['addable'], 'contexts' => [],
                 ];
                 $accounts[$subject]['contexts'][] = [
                     'key' => $key, 'organization' => $grant['organization'],
@@ -68,7 +78,7 @@ class NativeLogin
     {
         // A build without the app's Cbox ID client cannot sign anybody in: say so instead of a broken browser.
         if (! $this->configured()) {
-            throw new RuntimeException(__('cbox-id-client::native.unconfigured'));
+            throw new RuntimeException(self::message('unconfigured'));
         }
 
         return $this->vault->locked(function () use ($addAccount, $subject, $organization, $interactive, $newOwner, $setUp): string {
@@ -81,7 +91,7 @@ class NativeLogin
                     }
                 }
                 if ($person === null) {
-                    throw new RuntimeException(__('cbox-id-client::native.gone_on_phone'));
+                    throw new RuntimeException(self::message('gone_on_phone'));
                 }
             }
 
@@ -95,7 +105,7 @@ class NativeLogin
                 organization: $organization,
             )->getTargetUrl()).'&'.http_build_query(array_filter([
                 // Tokens for the app's API (RFC 8707): ID binds the code to it, the API accepts only that audience.
-                'resource' => (string) config('cbox-id-client.native.resource'),
+                'resource' => config()->string('cbox-id-client.native.resource', ''),
                 'ui_locales' => app()->getLocale(),
             ]));
             $state['pending'] = [
@@ -120,18 +130,18 @@ class NativeLogin
             $state = $this->vault->read();
             $pending = $state['pending'];
             $received = $query['state'] ?? null;
-            $expected = $pending['session']['cbox-id-client']['state'] ?? null;
+            $expected = $pending === null ? null : data_get($pending['session'], 'cbox-id-client.state');
             if ($pending === null || ! is_string($received) || ! is_string($expected) || ! hash_equals($expected, $received)) {
-                throw new RuntimeException(__('cbox-id-client::native.stale_login'));
+                throw new RuntimeException(self::message('stale_login'));
             }
 
             // Consume BEFORE exchanging: a replay or crash must never reuse this code.
             $state['pending'] = null;
             $this->vault->write($state);
             if ($pending['expires'] < time() || ($query['iss'] ?? null) !== config('cbox-id-client.issuer')) {
-                throw new RuntimeException(__('cbox-id-client::native.expired'));
+                throw new RuntimeException(self::message('expired'));
             }
-            if (($pending['silent'] ?? false) && in_array($query['error'] ?? null, self::NEEDS_PERSON, true)) {
+            if ($pending['silent'] && in_array($query['error'] ?? null, self::NEEDS_PERSON, true)) {
                 return ['subject' => $pending['subject'], 'organization' => $pending['organization']];
             }
 
@@ -140,7 +150,7 @@ class NativeLogin
             ));
             if ($pending['subject'] !== null && $user->id !== $pending['subject']) {
                 $this->revokeGrant($user->accessToken, $user->refreshToken);
-                throw new RuntimeException(__('cbox-id-client::native.other_user'));
+                throw new RuntimeException(self::message('other_user'));
             }
 
             $key = self::key($user->id, $user->organizationId);
@@ -156,7 +166,7 @@ class NativeLogin
             unset($grant);
             $state['active'] = $key;
             // A new organization, or one the person asked to set up: the app opens it next.
-            $state['next'] = ($pending['new_owner'] ?? false) || ($pending['set_up'] ?? false) ? 'create' : null;
+            $state['next'] = $pending['new_owner'] || $pending['set_up'] ? 'create' : null;
             $this->vault->write($state);
             if ($previous !== null) {
                 $this->revokeGrant($previous['access'], $previous['refresh']);
@@ -191,16 +201,20 @@ class NativeLogin
                 return null;
             }
             $source = $state['grants'][$from];
+            $refresh = $source['refresh'];
+            if ($refresh === null) {
+                return null;
+            }
 
             // As in renew(): a lost response may already have rotated the token.
-            $state['grants'][$from]['needs_login'] = true;
+            $state = self::needsLogin($state, $from, true);
             $this->vault->write($state);
             try {
-                $tokens = $this->identity->refresh($source['refresh'], organization: $organization, scopes: $this->scopes());
+                $tokens = $this->identity->refresh($refresh, organization: $organization, scopes: $this->scopes());
             } catch (AuthenticationFailed $e) {
                 // ID refused the switch without consuming the token: it still works where it was.
                 if (in_array($e->error, ['invalid_request', 'unauthorized_client', 'invalid_grant'], true)) {
-                    $state['grants'][$from]['needs_login'] = false;
+                    $state = self::needsLogin($state, $from, false);
                     $this->vault->write($state);
                     // The browser login follows; why ID refused the silent switch is only known here.
                     Log::warning('Cbox ID refused to switch the login to another organization; the browser login follows.', [
@@ -214,12 +228,12 @@ class NativeLogin
             }
             if (($tokens->claims['sub'] ?? null) !== $subject || ($tokens->claims['org'] ?? null) !== $organization) {
                 $this->revokeGrant($tokens->accessToken, $tokens->refreshToken);
-                throw new RuntimeException(__('cbox-id-client::native.other_context'));
+                throw new RuntimeException(self::message('other_context'));
             }
 
             $user = new CboxUser(
-                $subject, $tokens->claims['email'] ?? $source['email'], $tokens->claims['name'] ?? $source['name'],
-                $organization, $tokens->claims + ['organizations' => $source['organizations'], 'addable_organizations' => $source['addable'] ?? []],
+                $subject, self::claim($tokens->claims, 'email') ?? $source['email'], self::claim($tokens->claims, 'name') ?? $source['name'],
+                $organization, $tokens->claims + ['organizations' => $source['organizations'], 'addable_organizations' => $source['addable']],
                 $tokens->accessToken, $tokens->refreshToken, $tokens->idToken, $tokens->expiresIn,
             );
             // The refresh token family moved with the person; the old context's token is spent.
@@ -300,10 +314,14 @@ class NativeLogin
                 }
             }
         }
-        throw new RuntimeException(__('cbox-id-client::native.sign_in_again'));
+        throw new RuntimeException(self::message('sign_in_again'));
     }
 
-    /** Who a saved context belongs to, also when it needs a login again: the sign-in that renews it asks for them. */
+    /**
+     * Who a saved context belongs to, also when it needs a login again: the sign-in that renews it asks for them.
+     *
+     * @return array{subject: string, organization: ?string}|null
+     */
     public function owner(string $key): ?array
     {
         foreach ($this->overview()['accounts'] as $account) {
@@ -324,22 +342,22 @@ class NativeLogin
             $state = $this->vault->read();
             $grant = $state['grants'][$key] ?? null;
             if ($grant === null || $grant['needs_login']) {
-                throw new RuntimeException(__('cbox-id-client::native.sign_in_again'));
+                throw new RuntimeException(self::message('sign_in_again'));
             }
             // The app asks for more than this sign-in did (a new screen's scopes). Cbox ID adds them on refresh for
             // a first-party app; only an ID that cannot needs the person to sign in again.
-            $missing = array_diff($this->scopes(), (array) ($grant['scopes'] ?? [])) !== [];
+            $missing = array_diff($this->scopes(), $grant['scopes']) !== [];
             if ($missing && ! $this->identity->supportsScopeUpgrade()) {
-                $state['grants'][$key]['needs_login'] = true;
+                $state = self::needsLogin($state, $key, true);
                 $this->vault->write($state);
 
-                throw new RuntimeException(__('cbox-id-client::native.sign_in_again'));
+                throw new RuntimeException(self::message('sign_in_again'));
             }
             if (! $forceRefresh && ! $missing && $grant['expires'] > time() + 60) {
                 return $grant['access'];
             }
             if ($grant['refresh'] === null) {
-                throw new RuntimeException(__('cbox-id-client::native.sign_in_again'));
+                throw new RuntimeException(self::message('sign_in_again'));
             }
 
             return $this->renew($state, $key);
@@ -356,7 +374,7 @@ class NativeLogin
             $state = $this->vault->read();
             $grant = $state['grants'][$key] ?? null;
             if ($grant === null || $grant['needs_login'] || $grant['refresh'] === null) {
-                throw new RuntimeException(__('cbox-id-client::native.sign_in_again'));
+                throw new RuntimeException(self::message('sign_in_again'));
             }
             if ($grant['access'] !== $accessToken) {
                 return $grant['access'];
@@ -372,7 +390,7 @@ class NativeLogin
         $this->vault->locked(function () use ($key, $accessToken): void {
             $state = $this->vault->read();
             if (($state['grants'][$key]['access'] ?? null) === $accessToken) {
-                $state['grants'][$key]['needs_login'] = true;
+                $state = self::needsLogin($state, $key, true);
                 $this->vault->write($state);
             }
         });
@@ -384,7 +402,7 @@ class NativeLogin
         $this->vault->locked(function () use ($key): void {
             $state = $this->vault->read();
             if (! isset($state['grants'][$key]) || $state['grants'][$key]['needs_login']) {
-                throw new RuntimeException(__('cbox-id-client::native.gone'));
+                throw new RuntimeException(self::message('gone'));
             }
             $state['active'] = $key;
             $this->vault->write($state);
@@ -426,7 +444,7 @@ class NativeLogin
             return null;
         }
 
-        return $this->identity->logoutUrl(returnTo: (string) config('cbox-id-client.redirect'));
+        return $this->identity->logoutUrl(returnTo: config()->string('cbox-id-client.redirect', ''));
     }
 
     /**
@@ -437,8 +455,9 @@ class NativeLogin
     public function endBrowserSession(): void
     {
         $url = rescue(fn (): ?string => $this->endSessionUrl(), null, report: false);
-        if ($url !== null && class_exists(Browser::class)) {
-            rescue(fn (): bool => (bool) Browser::auth($url), false, report: false);
+        $auth = [self::BROWSER, 'auth'];
+        if ($url !== null && is_callable($auth)) {
+            rescue(fn (): bool => (bool) $auth($url), false, report: false);
         }
     }
 
@@ -475,45 +494,49 @@ class NativeLogin
     /**
      * Refreshes the grant's tokens, with the scopes the app asks for now; call inside the vault lock.
      *
-     * @param  array<string, mixed>  $state
+     * @param  State  $state
      */
     private function renew(array $state, string $key): string
     {
-        $grant = $state['grants'][$key];
+        $grant = $state['grants'][$key] ?? null;
+        $refresh = $grant['refresh'] ?? null;
+        if ($grant === null || $refresh === null) {
+            throw new RuntimeException(self::message('sign_in_again'));
+        }
         // A lost response may already have rotated the token. Never replay it: the grant needs a login until the
         // answer is known. Cbox ID answering 5xx or 429, or the phone not reaching it at all, consumed nothing, so
         // the same login works again; only a refusal (invalid_grant) or an answer lost on the way ends it.
-        $state['grants'][$key]['needs_login'] = true;
+        $state = self::needsLogin($state, $key, true);
         $this->vault->write($state);
         try {
-            $tokens = $this->identity->refresh($grant['refresh'], scopes: $this->scopes());
+            $tokens = $this->identity->refresh($refresh, scopes: $this->scopes());
         } catch (AuthenticationFailed $e) {
             if ($e->status !== null && ($e->status >= 500 || $e->status === 429)) {
-                $this->keepGrant($key, $grant['refresh']);
+                $this->keepGrant($key, $refresh);
                 report($e);
-                throw new RuntimeException(__('cbox-id-client::native.unavailable'), 503, $e);
+                throw new RuntimeException(self::message('unavailable'), 503, $e);
             }
             Log::info('Cbox ID refused to renew a native sign-in; the person signs in again.', ['error' => $e->error]);
-            throw new RuntimeException(__('cbox-id-client::native.sign_in_again'), 401, $e);
+            throw new RuntimeException(self::message('sign_in_again'), 401, $e);
         } catch (ConnectionException $e) {
             if (self::neverSent($e)) {
-                $this->keepGrant($key, $grant['refresh']);
-                throw new RuntimeException(__('cbox-id-client::native.offline'), 503, $e);
+                $this->keepGrant($key, $refresh);
+                throw new RuntimeException(self::message('offline'), 503, $e);
             }
             report($e);
-            throw new RuntimeException(__('cbox-id-client::native.sign_in_again'), 401, $e);
+            throw new RuntimeException(self::message('sign_in_again'), 401, $e);
         }
         if (($tokens->claims['sub'] ?? null) !== $grant['subject'] || ($tokens->claims['org'] ?? null) !== $grant['organization']) {
             $this->revokeGrant($tokens->accessToken, $tokens->refreshToken);
-            throw new RuntimeException(__('cbox-id-client::native.other_context'));
+            throw new RuntimeException(self::message('other_context'));
         }
 
         $user = new CboxUser(
-            $grant['subject'], $tokens->claims['email'] ?? $grant['email'],
-            $tokens->claims['name'] ?? $grant['name'], $grant['organization'],
+            $grant['subject'], self::claim($tokens->claims, 'email') ?? $grant['email'],
+            self::claim($tokens->claims, 'name') ?? $grant['name'], $grant['organization'],
             // Refresh ID tokens may omit the directory. Keep its display cache,
             // never old roles or permissions. An explicit empty list still wins.
-            $tokens->claims + ['organizations' => $grant['organizations'], 'addable_organizations' => $grant['addable'] ?? []],
+            $tokens->claims + ['organizations' => $grant['organizations'], 'addable_organizations' => $grant['addable']],
             $tokens->accessToken, $tokens->refreshToken,
             $tokens->idToken, $tokens->expiresIn,
         );
@@ -528,7 +551,7 @@ class NativeLogin
     {
         $state = $this->vault->read();
         if (($state['grants'][$key]['refresh'] ?? null) === $refresh) {
-            $state['grants'][$key]['needs_login'] = false;
+            $state = self::needsLogin($state, $key, false);
             $this->vault->write($state);
         }
     }
@@ -539,7 +562,7 @@ class NativeLogin
         return preg_match('/cURL error (6|7):|Could not resolve host|Connection timed out after|Resolving timed out|Failed to connect|php_network_getaddresses|Network is unreachable/i', $e->getMessage()) === 1;
     }
 
-    /** @return array<string, mixed> */
+    /** @return Grant */
     private function grant(CboxUser $user): array
     {
         $organizations = self::withOwn($user, array_map(fn ($org): array => ['id' => $org->id, 'name' => $org->label(), 'role' => $org->role?->value, 'manage' => $org->role === null ? null : $org->canManage()], $user->organizations()));
@@ -548,14 +571,14 @@ class NativeLogin
         return [
             'subject' => $user->id, 'name' => $user->name, 'email' => $user->email,
             'organization' => $user->organizationId,
-            'organization_name' => $user->organization()?->label() ?? __('cbox-id-client::native.choose_organization'),
-            'role' => $user->organization()?->role?->value ?? '',
+            'organization_name' => $user->organization()?->label() ?? self::message('choose_organization'),
+            'role' => $user->organization()->role->value ?? '',
             // role is kept so a refresh, which rebuilds the list from here, keeps it; manage: owner or admin, null when ID did not say.
             'organizations' => $organizations,
             // The organizations the person owns that this app is not shown (Cbox ID's `addable_organizations`): what
             // "use one you have" offers. Only an owner may bring an organization into a product.
             // One the person has entered since (a switch, whose token may not say) is listed, not addable.
-            'addable' => array_values(array_filter(self::addable($user->claims['addable_organizations'] ?? []), fn (array $org): bool => ! in_array($org['id'], $listed, true))),
+            'addable' => array_values(array_filter(NativeAccountVault::addable($user->claims['addable_organizations'] ?? null), fn (array $org): bool => ! in_array($org['id'], $listed, true))),
             'access' => $user->accessToken, 'refresh' => $user->refreshToken,
             'expires' => time() + $user->expiresIn, 'needs_login' => false,
             // What the sign-in or refresh asked Cbox ID for; one that asked for less is renewed with more (accessToken).
@@ -567,8 +590,8 @@ class NativeLogin
      * The organization the sign-in is in belongs in the person's list even when the token's directory is older (one
      * joined on the web since, then reached with a switch): the list is a display cache, never authorization.
      *
-     * @param  list<array<string, mixed>>  $organizations
-     * @return list<array<string, mixed>>
+     * @param  list<ListedOrganization>  $organizations
+     * @return list<ListedOrganization>
      */
     private static function withOwn(CboxUser $user, array $organizations): array
     {
@@ -578,19 +601,6 @@ class NativeLogin
         }
 
         return $organizations;
-    }
-
-    /** @return list<array{id: string, name: string}> */
-    private static function addable(mixed $claim): array
-    {
-        $addable = [];
-        foreach (is_array($claim) ? $claim : [] as $organization) {
-            if (is_array($organization) && is_string($organization['id'] ?? null) && $organization['id'] !== '') {
-                $addable[] = ['id' => $organization['id'], 'name' => is_string($organization['name'] ?? null) ? $organization['name'] : $organization['id']];
-            }
-        }
-
-        return $addable;
     }
 
     private function revokeGrant(string $access, ?string $refresh): bool
@@ -612,7 +622,39 @@ class NativeLogin
     /** @return list<string> */
     private function scopes(): array
     {
-        return array_values(array_map('strval', (array) config('cbox-id-client.scopes')));
+        $scopes = config('cbox-id-client.scopes');
+
+        return array_values(array_filter(is_array($scopes) ? $scopes : [], 'is_string'));
+    }
+
+    private static function message(string $key): string
+    {
+        $message = __('cbox-id-client::native.'.$key);
+
+        return is_string($message) ? $message : $key;
+    }
+
+    /** @param array<string, mixed> $claims */
+    private static function claim(array $claims, string $name): ?string
+    {
+        return is_string($claims[$name] ?? null) && $claims[$name] !== '' ? $claims[$name] : null;
+    }
+
+    /**
+     * The state with one grant marked as needing a login, or not.
+     *
+     * @param  State  $state
+     * @return State
+     */
+    private static function needsLogin(array $state, string $key, bool $needs): array
+    {
+        $grant = $state['grants'][$key] ?? null;
+        if ($grant !== null) {
+            $grant['needs_login'] = $needs;
+            $state['grants'][$key] = $grant;
+        }
+
+        return $state;
     }
 
     private function configured(): bool
@@ -625,7 +667,7 @@ class NativeLogin
         return hash('sha256', json_encode([$subject, $organization], JSON_THROW_ON_ERROR));
     }
 
-    /** @param array<string, mixed> $data */
+    /** @param array<mixed> $data */
     private function memorySession(array $data = []): Store
     {
         $session = new Store('mobile-oidc', new ArraySessionHandler(10));
